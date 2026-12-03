@@ -1,0 +1,6 @@
+# PyTorch is supplied by the host ComfyUI installation.
+safetensors
+einops
+scikit-image
+psutil
+numpy

@@ -1,0 +1,57 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {"image": "REPLACE_WITH_SOURCE.png"},
+    "_meta": {"title": "Source image — illustrative scaffold, not H3 inference"}
+  },
+  "2": {
+    "class_type": "LoadImage",
+    "inputs": {"image": "REPLACE_WITH_COLOR_REFERENCE.png"},
+    "_meta": {"title": "Color / likeness reference"}
+  },
+  "3": {
+    "class_type": "UNETLoader",
+    "inputs": {"unet_name": "REPLACE_WITH_H3_MODEL.safetensors", "weight_dtype": "default"}
+  },
+  "4": {
+    "class_type": "VAELoader",
+    "inputs": {"vae_name": "REPLACE_WITH_H3_VAE.safetensors"}
+  },
+  "5": {
+    "class_type": "H3RefUpscaler",
+    "inputs": {
+      "model": ["3", 0],
+      "vae": ["4", 0],
+      "source_images": ["1", 0],
+      "likeness_refs": ["2", 0],
+      "color_refs": ["2", 0],
+      "lighting_refs": ["2", 0],
+      "latent_upscaler": "REPLACE_WITH_LATENT_UPSCALER.safetensors",
+      "refiner_lora": "none",
+      "refiner_strength": 0.0,
+      "restoration_mode": "Color -> Color (Likeness & Relight)",
+      "use_colormnet_prepass": false,
+      "likeness_strength": 0.8,
+      "color_strength": 0.7,
+      "lighting_strength": 0.5,
+      "ref_retention": 0.8,
+      "highlight_recovery": 0.5,
+      "shadow_recovery": 0.5,
+      "luma_lock_strength": 1.0,
+      "scale_factor": 2,
+      "sharpness_tier": "balanced",
+      "denoise": 0.25,
+      "steps": 20,
+      "auto_profile_vram": true,
+      "vram_headroom_gb": 2.0,
+      "temporal_chunk_frames": 16,
+      "overlap_frames": 1,
+      "tile_size": 512,
+      "tile_overlap": 128
+    }
+  },
+  "6": {
+    "class_type": "SaveImage",
+    "inputs": {"images": ["5", 0], "filename_prefix": "H3_Color_Likeness"}
+  }
+}

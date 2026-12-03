@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "h3-ref-upscale"
+version = "0.1.0"
+description = "Reference-guided restoration and upscaling scaffold for ComfyUI."
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dynamic = ["dependencies"]
+
+[project.urls]
+Repository = "https://github.com/REPLACE_WITH_OWNER/ComfyUI-H3-RefUpscale"
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9", "ruff"]
+
+[tool.setuptools]
+packages = ["core", "nodes"]
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
+[tool.comfy]
+PublisherId = "REPLACE_WITH_PUBLISHER_ID"
+DisplayName = "H3 Reference Upscaler"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"

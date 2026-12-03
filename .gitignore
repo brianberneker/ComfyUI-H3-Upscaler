@@ -1,0 +1,26 @@
+# Keep tests versioned; only registry archives should exclude them.
+tests/
+!tests/
+!tests/**
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.vscode/
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+.DS_Store
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+.cache/
+cache/
+*-cache/
