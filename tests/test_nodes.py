@@ -233,10 +233,10 @@ def test_bad_inputs(options):
         H3RefUpscaler().upscale(object(), object(), **options)
 
 
-def test_workflow_templates_match_schema():
+def test_single_master_workflow_matches_schema():
     schema = H3RefUpscaler.INPUT_TYPES()
     paths = sorted((ROOT / "workflows").glob("*.json"))
-    assert len(paths) == 3
+    assert [path.name for path in paths] == ["H3_RefUpscale_Master.json"]
     for path in paths:
         graph = json.loads(path.read_text())
         upscalers = [n for n in graph.values() if n["class_type"] == "H3RefUpscaler"]
