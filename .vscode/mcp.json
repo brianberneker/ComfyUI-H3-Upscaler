@@ -1,0 +1,12 @@
+{
+  "servers": {
+    "comfy-local": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["comfy-mcp"],
+      "env": {
+        "COMFYUI_URL": "http://127.0.0.1:8188"
+      }
+    }
+  }
+}

@@ -6,12 +6,15 @@ import torch
 import torch.nn.functional as F
 
 
-def validate_images(images: torch.Tensor, name: str) -> torch.Tensor:
+def validate_images(
+    images: torch.Tensor, name: str, *, clamp: bool = False,
+) -> torch.Tensor:
     if not isinstance(images, torch.Tensor) or images.ndim != 4 or images.shape[-1] != 3:
         raise ValueError(f"{name} must be a nonempty [frames, height, width, 3] IMAGE")
     if min(images.shape) < 1 or not torch.isfinite(images).all():
         raise ValueError(f"{name} must have nonempty dimensions and finite values")
-    return images.detach().to(device="cpu", dtype=torch.float32).clamp(0, 1)
+    tensor = images.detach().to(device="cpu", dtype=torch.float32)
+    return tensor.clamp(0, 1) if clamp else tensor
 
 
 class H3RefPoseRouter:
@@ -26,7 +29,7 @@ class H3RefPoseRouter:
             "required": {
                 "source_images": ("IMAGE",),
                 "likeness_refs": ("IMAGE",),
-                "temporal_chunk_frames": ("INT", {"default": 69, "min": 18, "max": 137}),
+                "temporal_chunk_frames": ("INT", {"default": 73, "min": 5, "max": 141}),
             }
         }
 

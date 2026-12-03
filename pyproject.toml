@@ -7,11 +7,16 @@ name = "h3-ref-upscale"
 version = "0.1.0"
 description = "Reference-guided restoration and upscaling scaffold for ComfyUI."
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
 dynamic = ["dependencies"]
+classifiers = [
+    "Operating System :: OS Independent",
+    "Environment :: GPU :: NVIDIA CUDA",
+]
 
 [project.urls]
-Repository = "https://github.com/REPLACE_WITH_OWNER/ComfyUI-H3-RefUpscale"
+Repository = "https://github.com/brianberneker/ComfyUI-H3-Upscaler"
+"Bug Tracker" = "https://github.com/brianberneker/ComfyUI-H3-Upscaler/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<9", "ruff"]
@@ -23,7 +28,7 @@ packages = ["core", "nodes"]
 dependencies = { file = ["requirements.txt"] }
 
 [tool.comfy]
-PublisherId = "REPLACE_WITH_PUBLISHER_ID"
+PublisherId = "brianberneker"
 DisplayName = "H3 Reference Upscaler"
 
 [tool.ruff]

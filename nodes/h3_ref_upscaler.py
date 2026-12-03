@@ -20,12 +20,33 @@ logger = logging.getLogger(__name__)
 MODES = ["Color -> Color (Likeness & Relight)", "B&W -> Rec.709 Colorization"]
 
 
+def resolve_target_size(
+    src_h: int,
+    src_w: int,
+    scale_factor: float,
+    target_width: int = 0,
+    target_height: int = 0,
+) -> tuple[int, int]:
+    """Return ``(height, width)`` using explicit targets when set, else ``scale_factor``."""
+    if target_width < 0 or target_height < 0:
+        raise ValueError("target_width and target_height must be nonnegative")
+    if target_width > 0 and target_height > 0:
+        return int(target_height), int(target_width)
+    if target_width > 0:
+        h = max(2, round(src_h * (target_width / src_w) / 2) * 2)
+        return h, int(target_width)
+    if target_height > 0:
+        w = max(2, round(src_w * (target_height / src_h) / 2) * 2)
+        return int(target_height), w
+    return max(1, round(src_h * scale_factor)), max(1, round(src_w * scale_factor))
+
+
 def core_modules() -> tuple:
     # Both direct nodes imports in tests and ComfyUI's package loader are supported.
     prefix = f"{__package__.rsplit('.', 1)[0]}." if "." in __package__ else ""
     return tuple(importlib.import_module(f"{prefix}core.{name}") for name in (
         "vram_profiler", "continuation", "latent_tiling", "exposure_masks",
-        "lab_harmonizer", "lora_compat", "colormnet_bridge",
+        "lab_harmonizer", "lora_compat", "colormnet_bridge", "comfy_h3_adapter",
     ))
 
 
@@ -126,6 +147,9 @@ class H3RefUpscaler:
                 "model": ("MODEL",),
                 "vae": ("VAE",),
                 "latent_upscaler": (filenames("latent_upscale_models"),),
+                "target_width": ("INT", {"default": 0, "min": 0, "max": 8192, "step": 32}),
+                "target_height": ("INT", {"default": 0, "min": 0, "max": 8192, "step": 32}),
+                "scale_factor": ("FLOAT", {"default": 2., "min": 1., "max": 4.}),
                 "refiner_lora": (filenames("loras", optional=True),),
                 "refiner_strength": ("FLOAT", {"default": 0.6, "min": -2., "max": 2.}),
                 "restoration_mode": (MODES,),
@@ -137,19 +161,19 @@ class H3RefUpscaler:
                 "highlight_recovery": ("FLOAT", {"default": 0.5, "min": 0., "max": 1.}),
                 "shadow_recovery": ("FLOAT", {"default": 0.5, "min": 0., "max": 1.}),
                 "luma_lock_strength": ("FLOAT", {"default": 1., "min": 0., "max": 1.}),
-                "scale_factor": ("FLOAT", {"default": 2., "min": 1., "max": 4.}),
                 "sharpness_tier": (["soft", "balanced", "sharp"],),
                 "denoise": ("FLOAT", {"default": 0.25, "min": 0., "max": 1.}),
                 "steps": ("INT", {"default": 20, "min": 1, "max": 100}),
                 "auto_profile_vram": ("BOOLEAN", {"default": True}),
                 "vram_headroom_gb": ("FLOAT", {"default": 2., "min": 0., "max": 64.}),
-                "temporal_chunk_frames": ("INT", {"default": 69, "min": 18, "max": 137}),
-                "overlap_frames": ("INT", {"default": 1, "min": 0, "max": 136}),
+                "temporal_chunk_frames": ("INT", {"default": 73, "min": 5, "max": 141}),
+                "overlap_frames": ("INT", {"default": 1, "min": 0, "max": 140}),
                 "tile_size": ("INT", {"default": 1024, "min": 512, "max": 1536, "step": 32}),
                 "tile_overlap": ("INT", {"default": 128, "min": 0, "max": 480, "step": 32}),
             },
             "optional": {
                 "source_images": ("IMAGE",),
+                "positive": ("CONDITIONING",),
                 "likeness_refs": ("IMAGE",),
                 "ref_mods": ("H3_REF_MODS",),
                 "color_refs": ("IMAGE",),
@@ -163,17 +187,19 @@ class H3RefUpscaler:
 
     def upscale(
         self, model: Any, vae: Any, latent_upscaler: str = "none",
+        target_width: int = 0, target_height: int = 0, scale_factor: float = 2.,
         refiner_lora: str = "none", refiner_strength: float = 0.6,
         restoration_mode: str = MODES[0], use_colormnet_prepass: bool = False,
         likeness_strength: float = 0.8, color_strength: float = 0.7,
         lighting_strength: float = 0.5, ref_retention: float = 0.8,
         highlight_recovery: float = 0.5, shadow_recovery: float = 0.5,
-        luma_lock_strength: float = 1., scale_factor: float = 2.,
+        luma_lock_strength: float = 1.,
         sharpness_tier: str = "balanced", denoise: float = 0.25, steps: int = 20,
         auto_profile_vram: bool = True, vram_headroom_gb: float = 2.,
-        temporal_chunk_frames: int = 69, overlap_frames: int = 1,
+        temporal_chunk_frames: int = 73, overlap_frames: int = 1,
         tile_size: int = 1024, tile_overlap: int = 128,
         source_images: torch.Tensor | None = None,
+        positive: Any = None,
         likeness_refs: torch.Tensor | None = None, ref_mods: dict | None = None,
         color_refs: torch.Tensor | None = None, lighting_refs: torch.Tensor | None = None,
         audio: Any = None, extra_lora: str = "none", extra_lora_strength: float = 0.,
@@ -202,8 +228,11 @@ class H3RefUpscaler:
         ):
             if refs is not None:
                 validate_images(refs, name)
-        profiler, continuation, tiling, exposure, lab, lora, colormnet = core_modules()
-        height, width = (max(1, round(d * scale_factor)) for d in source.shape[1:3])
+        profiler, continuation, tiling, exposure, lab, lora, colormnet, comfy_h3 = core_modules()
+        height, width = resolve_target_size(
+            source.shape[1], source.shape[2],
+            scale_factor, target_width, target_height,
+        )
         plan = profiler.solve_execution_plan(
             width, height, len(source), auto_profile_vram=auto_profile_vram,
             vram_headroom_gb=vram_headroom_gb, temporal_chunk_frames=temporal_chunk_frames,
@@ -211,6 +240,9 @@ class H3RefUpscaler:
         )
         logger.info("H3 execution plan: %s", plan)
         adapter: H3RuntimeAdapter = getattr(model, "h3_refupscale_adapter", None)
+        if adapter is None and comfy_h3.is_comfy_h3_runtime_available(model, vae):
+            adapter = comfy_h3.ComfyH3RuntimeAdapter(latent_upscaler_name=latent_upscaler)
+            logger.info("Using native ComfyH3RuntimeAdapter (upscaler=%s)", latent_upscaler)
         if adapter is None:
             adapter = PreviewAdapter()
             logger.warning(
@@ -232,7 +264,8 @@ class H3RefUpscaler:
         if not preview and checkpoint != "none":
             checkpoint = model_path("latent_upscale_models", checkpoint)
         controls = dict(
-            restoration_mode=restoration_mode, likeness_refs=likeness_refs,
+            restoration_mode=restoration_mode, positive=positive,
+            likeness_refs=likeness_refs,
             color_refs=color_refs, lighting_refs=lighting_refs, ref_mods=ref_mods,
             likeness_strength=likeness_strength, color_strength=color_strength,
             lighting_strength=lighting_strength, ref_retention=ref_retention,
@@ -248,25 +281,29 @@ class H3RefUpscaler:
         temporal_weights = torch.zeros(len(source))
         previous: dict[int, torch.Tensor] = {}
         cache_key = getattr(adapter, "cache_key", "")
-        digest = hashlib.sha256(json.dumps(("source", tuple(source.shape))).encode())
-        for frame in source:
-            digest.update(frame.contiguous().numpy().tobytes())
-        digest.update(json.dumps({
-            "adapter": cache_key, "plan": (
-                plan.chunk_frames, plan.tile_size, plan.tile_overlap, plan.overlap_frames,
-            ), "controls": {
-                k: v for k, v in controls.items() if not isinstance(v, torch.Tensor)
-            }, "checkpoint": checkpoint, "lora": [refiner_lora, refiner_strength,
-                extra_lora, extra_lora_strength], "scale": scale_factor,
-            "prepass": use_colormnet_prepass, "luma_lock": luma_lock_strength,
-        }, sort_keys=True, default=str).encode())
-        for role, refs in (
-            ("likeness", likeness_refs), ("color", color_refs), ("lighting", lighting_refs),
-        ):
-            digest.update(json.dumps((role, None if refs is None else tuple(refs.shape))).encode())
-            if refs is not None:
-                digest.update(validate_images(refs, "references").contiguous().numpy().tobytes())
-        directory = Path(disk_cache_dir).expanduser() / digest.hexdigest() if disk_cache_dir else None
+        directory = None
+        if disk_cache_dir:
+            digest = hashlib.sha256(json.dumps(("source", tuple(source.shape))).encode())
+            for frame in source:
+                digest.update(frame.contiguous().numpy().tobytes())
+            digest.update(json.dumps({
+                "adapter": cache_key, "plan": (
+                    plan.chunk_frames, plan.tile_size, plan.tile_overlap, plan.overlap_frames,
+                ), "controls": {
+                    k: v for k, v in controls.items() if not isinstance(v, torch.Tensor)
+                }, "checkpoint": checkpoint, "lora": [refiner_lora, refiner_strength,
+                    extra_lora, extra_lora_strength], "size": [height, width],
+                "prepass": use_colormnet_prepass, "luma_lock": luma_lock_strength,
+            }, sort_keys=True, default=str).encode())
+            for role, refs in (
+                ("likeness", likeness_refs), ("color", color_refs), ("lighting", lighting_refs),
+            ):
+                digest.update(json.dumps(
+                    (role, None if refs is None else tuple(refs.shape)),
+                ).encode())
+                if refs is not None:
+                    digest.update(validate_images(refs, "references").contiguous().numpy().tobytes())
+            directory = Path(disk_cache_dir).expanduser() / digest.hexdigest()
         with continuation.DiskLatentCache(directory) as cache:
             for window in windows:
                 original = source[window.start:window.end]
@@ -359,11 +396,14 @@ class H3RefUpscaler:
                     original.permute(0, 3, 1, 2), size=(height, width),
                     mode="bilinear", align_corners=False,
                 ).permute(0, 2, 3, 1)
-                highlights, shadows = exposure.compute_exposure_recovery_masks(scaled_source)
+                working_source = scaled_source.clamp(0, 1)
+                highlights, shadows = exposure.compute_exposure_recovery_masks(working_source)
                 mask = (highlights * highlight_recovery + shadows * shadow_recovery).clamp(0, 1)
-                chunk = lab.harmonize_lab_luminance(
-                    scaled_source, chunk, mask, luma_lock_strength, restoration_mode == MODES[1],
-                )
+                if luma_lock_strength > 0:
+                    chunk = lab.harmonize_lab_luminance(
+                        working_source, chunk.clamp(0, 1), mask,
+                        luma_lock_strength, restoration_mode == MODES[1],
+                    )
                 weights = torch.ones(len(frames))
                 overlap = window.overlap_frames
                 if overlap:
@@ -379,7 +419,9 @@ class H3RefUpscaler:
                 temporal_weights[window.start:window.end] += weights
         output /= temporal_weights[:, None, None, None].clamp_min(1e-8)
         recovery /= temporal_weights[:, None, None].clamp_min(1e-8)
-        return output.clamp(0, 1), recovery.clamp(0, 1), audio
+        if luma_lock_strength > 0 or preview:
+            output = output.clamp(0, 1)
+        return output, recovery.clamp(0, 1), audio
 
     @staticmethod
     def _boundary(

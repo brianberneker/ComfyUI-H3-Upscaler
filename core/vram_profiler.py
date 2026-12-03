@@ -1,9 +1,10 @@
 """Conservative ahead-of-time VRAM estimates, not measured peak guarantees.
 
 Automatic planning treats the requested chunk and tile sizes as upper bounds.
-The model uses fp16, 24-channel latents with spatial stride 16 and temporal
-stride 4 (a causal first frame). Workspace multipliers are deliberately
-conservative; model/offload implementations can have different actual peaks.
+MiniMax H3 uses fp16, 24-channel video latents with spatial stride 16 and the
+native ComfyUI ``17k + 5`` frame grid (``5`` latent steps per ``17`` frames plus
+``2`` initial latent steps). Workspace multipliers are deliberately conservative;
+model/offload implementations can have different actual peaks.
 """
 
 from dataclasses import dataclass
@@ -13,9 +14,17 @@ from numbers import Integral
 import torch
 
 
-H3_CHUNK_FRAMES = (18, 35, 52, 69, 86, 103, 120, 137)
+H3_CHUNK_FRAMES = (5, 22, 39, 56, 73, 90, 107, 124, 141)
 GIB = 1024**3
 CPU_FALLBACK_VRAM_GB = 4.0
+
+
+def video_latent_t(frame_count: int) -> int:
+    """Return MiniMax H3 video latent length for a 17k + 5 frame count."""
+    frames = _positive_int("frame_count", frame_count)
+    if frames <= 5:
+        return 2
+    return ((frames - 5) // 17) * 5 + 2
 
 
 @dataclass(frozen=True)
@@ -56,7 +65,14 @@ def _free_vram() -> tuple[float, str]:
         free = mm.get_free_memory()
         if isinstance(free, tuple):
             free = free[0]
-        value = float(free) / GIB
+        # Include ComfyUI's own evictable loaded models so back-to-back runs
+        # do not falsely under-report available VRAM.
+        reclaimable = 0.0
+        for loaded in getattr(mm, "current_loaded_models", ()) or ():
+            fn = getattr(loaded, "model_loaded_weight_memory", None)
+            if callable(fn):
+                reclaimable += float(fn())
+        value = (float(free) + reclaimable) / GIB
         if math.isfinite(value) and value > 0:
             return value, "comfy"
     except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
@@ -75,7 +91,7 @@ def _estimate(
     width: int, height: int, frames: int, tile: int
 ) -> tuple[int, int, int, int]:
     h, w = min(height, tile), min(width, tile)
-    latent_t = 1 + math.ceil((frames - 1) / 4)
+    latent_t = video_latent_t(frames)
     latent_bytes = 24 * latent_t * math.ceil(h / 16) * math.ceil(w / 16) * 2
     activation_bytes = latent_bytes * 512
     # Full-resolution tile input/output plus fixed decoding scratch space.
@@ -91,7 +107,7 @@ def solve_execution_plan(
     *,
     auto_profile_vram: bool = True,
     vram_headroom_gb: float = 2.0,
-    temporal_chunk_frames: int = 69,
+    temporal_chunk_frames: int = 73,
     overlap_frames: int = 1,
     tile_size: int = 1024,
     tile_overlap: int = 128,
@@ -101,7 +117,7 @@ def solve_execution_plan(
 
     Manual mode reports an over-budget estimate without silently reducing the
     request. Automatic mode maximizes tile area times temporal length within
-    the requested limits. A short video still uses at least an 18-frame padded
+    the requested limits. A short video still uses at least a 5-frame padded
     model chunk. All memory quantities ending in ``gb`` are binary GiB.
     """
     width = _positive_int("width", width)
@@ -110,7 +126,7 @@ def solve_execution_plan(
     requested_chunk = _positive_int("temporal_chunk_frames", temporal_chunk_frames)
     requested_tile = _positive_int("tile_size", tile_size)
     if requested_chunk < H3_CHUNK_FRAMES[0]:
-        raise ValueError("temporal_chunk_frames must be at least 18")
+        raise ValueError(f"temporal_chunk_frames must be at least {H3_CHUNK_FRAMES[0]}")
     if not 512 <= requested_tile <= 1536:
         raise ValueError("tile_size must be between 512 and 1536")
     chunk = max(n for n in H3_CHUNK_FRAMES if n <= requested_chunk)

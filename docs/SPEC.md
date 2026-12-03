@@ -22,7 +22,7 @@ reader/writer integration.
 
 ## 2. User-facing topology: one master workflow
 
-Ship exactly one starter ComfyUI API-prompt graph:
+Ship exactly one starter drag-and-drop ComfyUI canvas workflow:
 
 ```text
 workflows/H3_RefUpscale_Master.json
@@ -30,16 +30,16 @@ workflows/H3_RefUpscale_Master.json
 
 The graph is the single entry point for color-to-color restoration,
 B&W-to-reference colorization, reference guidance, exposure recovery,
-continuation, VRAM planning, and optional audio passthrough. Users change mode,
-strengths, reference inputs, chunk/tile settings, and bypassable stages within
-that graph; separate starter graphs for each task or hardware profile must not
-be added.
+continuation, VRAM planning, and optional audio passthrough. Users drag the
+JSON directly onto the ComfyUI canvas, adjust model dropdowns if folder paths
+differ, pick a source video (or image) and optional references, toggle/bypass
+optional stages (`Ctrl+B`), and run. Separate starter graphs for each task or
+hardware profile must not be added.
 
-The current graph uses the implemented `H3RefUpscaler` and
-`H3RefPoseRouter`, with generic ComfyUI model/image loaders as replaceable
-placeholders. API prompt JSON is not a frontend canvas workflow; loaders and
-video IO nodes must be adapted to installed ComfyUI extensions. The image
-preview path is not a substitute for an H3 runtime.
+The current graph wires ComfyUI's native `LoadVideo` → `GetVideoComponents`,
+`UNETLoader`, `VAELoader`, `CLIPLoader` (`minimax`), `CLIPTextEncode`,
+bypassable `LoadImage` + `H3RefPoseRouter` references, `H3RefUpscaler`, and
+`CreateVideo` → `SaveVideo`.
 
 ### Modular node boundaries
 
@@ -70,14 +70,29 @@ model loading, device/offload policy, conditioning, sampling, VAE temporal
 packing, decode mapping, and reference use. The node must not assume an
 undocumented sampler or checkpoint layout.
 
-Required model ecosystem prerequisites for a real deployment:
+Modern ComfyUI (`v0.47+`, <https://github.com/Comfy-Org/ComfyUI>) ships native
+MiniMax H3 primitives in `comfy/ldm/minimax/` and
+`comfy_extras/nodes_minimax_h3.py` (`MiniMaxH3ImageToVideo`,
+`MiniMaxH3ReferenceToVideo`, `MiniMaxH3AddGuide`, `MiniMaxH3FunControlNetApply`,
+`MiniMaxH3LatentUpscaleWithModel`, `MiniMaxH3SigmaShift`). A real ComfyUI
+adapter should target these native primitives and keep model/LoRA/prepass
+choices **pluggable rather than hardcoded**:
 
-- A compatible MiniMax H3 base model and 24-channel VAE.
-- `LBH-123-AI/Minimax_h3_latent_Upscaler` in a registered
-  `latent_upscale_models` folder.
-- `SOLRICKS/MiniMax-H3-Upscaler` refiner LoRA in the `loras` folder.
-- Optional ColorMNet weights **and** an explicitly integrated real inference
-  adapter; a weights file alone does not identify a loadable architecture.
+- **Base model & 24-channel VAE:** Any compatible MiniMax H3 checkpoint
+  (`ref2va` / `omniref` for multi-reference guidance, or `fl2va` for fast
+  first/last-frame continuation) paired with an H3 24-channel video VAE (or
+  optional fast decoder such as StreamRender-H3 / `sol_vae`).
+- **Latent upscaler (optional/pluggable):** Any checkpoint compatible with
+  ComfyUI's native `MiniMaxH3LatentUpscaleWithModel` (e.g., community 3D-conv
+  H3 latent upscalers in `latent_upscale_models`).
+- **Refiner / distillation LoRAs (optional/pluggable):** Users may attach any
+  compatible H3 refiner or few-step adapter (e.g., NVIDIA
+  Open-H3-Regenerate-2K, `pi-H3` 2/4-step DWD, `ref2v` / `fl2v` Turbo LoRAs,
+  or custom user LoRAs) via `loras` or upstream model patching.
+- **Colorization / structural prepasses (optional/pluggable):** Native H3
+  `ref2va` / `FunControlNet` conditioning is preferred over mandatory external
+  prepasses. External prepasses such as ColorMNet remain strictly optional
+  injected adapters — never a hard requirement.
 
 Do not silently download or bundle weights. Validate model/adapter compatibility
 at integration boundaries. Incompatible optional reference/LoRA targets should
@@ -88,9 +103,13 @@ propagate.
 
 ### 4.1 Temporal and spatial geometry
 
-- H3 temporal candidates are `18, 35, 52, 69, 86, 103, 120, 137` frames
-  (`17k + 1`). Padding, latent stride, and crop mapping belong to the adapter's
-  verified VAE contract.
+- H3 temporal candidates match ComfyUI's native `comfy_extras/nodes_minimax_h3.py`
+  `17k + 5` grid: `5, 22, 39, 56, 73, 90, 107, 124, 141` frames. Video latent
+  length is `video_latent_t(n) = 2 if n <= 5 else ((n - 5) // 17) * 5 + 2`
+  (5 latent steps per 17 frames plus 2 initial steps). Native ComfyUI H3 AV
+  latents are `comfy.nested_tensor.NestedTensor((video [B,24,T,H/16,W/16], audio [B,32,2,T40]))`.
+  Padding, latent stride, and crop mapping belong to the adapter's verified VAE
+  contract.
 - Spatial tiles are 512–1536 pixels with 32-pixel alignment. Tile origins,
   padding, feather weights, and output crop coordinates must be consistent.
 - Adjacent temporal windows use half-open frame bounds and explicit overlap.
@@ -157,10 +176,16 @@ inputs.
 
 ## 5. Current registered API and future compatibility
 
+The package targets ComfyUI's V3 extension API (`comfy_api.latest` via
+`comfy_entrypoint()` in `nodes/v3_extension.py`; see
+<https://docs.comfy.org/custom-nodes/v3_migration>) and falls back to V1
+`NODE_CLASS_MAPPINGS` when `comfy_api.latest` is absent (headless tests or
+legacy ComfyUI).
+
 The current registered node set is:
 
 - `H3RefUpscaler`: `IMAGE`, `MASK`, `AUDIO` outputs; full schemas are defined in
-  `nodes/h3_ref_upscaler.py`.
+  `nodes/h3_ref_upscaler.py` and `nodes/v3_extension.py`.
 - `H3RefPoseRouter`: selected reference images and `H3_REF_MODS`, using a
   documented deterministic fallback until an optional pose adapter exists.
 
@@ -172,12 +197,15 @@ to identify its preview behavior clearly.
 
 ## 6. Packaging, quality, and acceptance criteria
 
-- Registry project metadata lives in `pyproject.toml`; replace the publisher
-  and repository placeholders before release.
-- Keep runtime dependencies minimal and compatible with the Python versions
-  declared by the project. PyTorch is supplied by the ComfyUI installation.
-- CI runs Ruff and CPU-only pytest on Python 3.10 and 3.11 without a live
-  ComfyUI server, GPU, external weights, or optional pose/color packages.
+- Registry project metadata lives in `pyproject.toml` following
+  <https://docs.comfy.org/registry/specifications>.
+- Keep runtime dependencies minimal and compatible with `requires-python = ">=3.10"`
+  (supporting Python 3.10–3.13, matching ComfyUI's CI and official releases).
+  PyTorch is supplied by the ComfyUI installation.
+- Development and CI use a repository-local `.venv` (Python 3.13 locally;
+  Python 3.10, 3.12, and 3.13 in CI). CI creates the environment explicitly and
+  runs Ruff and CPU-only pytest without a live ComfyUI server, GPU, external
+  weights, or optional pose/color packages.
 - Keep tests in version control and exclude them from Registry archives with
   `.comfyignore`.
 - Verify math invariants, memory fallback/manual planning, cache isolation,

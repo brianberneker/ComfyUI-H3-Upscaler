@@ -11,52 +11,59 @@ Reference-guided MiniMax H3 video and image restoration scaffold. See
 
 ## Unified master workflow
 
-Use the single ComfyUI API-prompt template at
-[`workflows/H3_RefUpscale_Master.json`](workflows/H3_RefUpscale_Master.json).
-It combines the source, reference, colorization/relighting controls, memory
-planning, continuation, and audio passthrough in one graph. The restoration
-mode and auto/manual VRAM controls are changed on the core node; optional
-connections can be bypassed without maintaining separate workflow files.
+Drag and drop [`workflows/H3_RefUpscale_Master.json`](workflows/H3_RefUpscale_Master.json)
+directly onto the ComfyUI canvas:
+
+1. **Models & Prompt:** Verify the `UNETLoader`, `VAELoader`, `CLIPLoader`
+   (`minimax`), and `latent_upscaler` dropdowns match your local `models/`
+   folder layout.
+2. **Source & References:** Select a video in `LoadVideo` (audio and FPS pass
+   through automatically via `GetVideoComponents` → `CreateVideo`), and
+   optionally select likeness/color reference images and unbypass (`Ctrl+B`)
+   them.
+3. **Run:** Default `denoise = 0.0` runs a fast 3D-conv latent-upscale test.
+   Raise `denoise` (e.g. `0.25–0.5`, `steps = 4`) to run full H3 DiT refinement.
 
 The current implementation exposes `H3RefUpscaler` and the deterministic
-`H3RefPoseRouter`. The SPEC describes the planned toggleable
-`H3LikenessGuide`, `H3Colorizer`, `H3DynamicRangeRelight`, and
-`H3ContinuationProfiler` module boundaries. Those named modules are not
-implemented nodes yet; the current core node accepts their controls directly.
-The master workflow is an API prompt, not a frontend canvas export. Replace
-placeholder model names and adapt generic ComfyUI loaders to the installed H3
-runtime. Connect video loader IMAGE batches and AUDIO outputs as appropriate.
+`H3RefPoseRouter` via ComfyUI's V3 `comfy_entrypoint` API. The SPEC also
+describes the planned modular `H3LikenessGuide`, `H3Colorizer`,
+`H3DynamicRangeRelight`, and `H3ContinuationProfiler` subnode split.
 
 ## Installation and model prerequisites
 
 Install this repository under `ComfyUI/custom_nodes/ComfyUI-H3-RefUpscale`,
 install `requirements.txt` in ComfyUI's Python environment, and restart.
 ComfyUI supplies PyTorch. The Registry package is `h3-ref-upscale` version
-`0.1.0`. Replace the PublisherId and repository URL placeholders in
-`pyproject.toml` before publishing. Project code is Apache-2.0; model licenses
+`0.1.0` (`requires-python = ">=3.10"`, targeting ComfyUI's V3 `comfy_api.latest`
+extension API with V1 fallback). Project code is Apache-2.0; model licenses
 remain their respective owners' terms.
 
-An H3 adapter must be compatible with:
+An H3 adapter targets ComfyUI's native MiniMax H3 stack (`comfy/ldm/minimax/`
+and `comfy_extras/nodes_minimax_h3.py`) with pluggable model choices (no single
+third-party LoRA or prepass is hardcoded as a requirement):
 
-- A MiniMax H3 base checkpoint and **24-channel VAE**.
-- `LBH-123-AI/Minimax_h3_latent_Upscaler` in the
-  `latent_upscale_models` category.
-- `SOLRICKS/MiniMax-H3-Upscaler` refiner LoRA in the `loras` category.
-- Optional ColorMNet weights and a real external inference adapter.
+- A MiniMax H3 base checkpoint (`ref2va` / `omniref` for multi-reference
+  guidance, or `fl2va` for fast first/last-frame workflows) and **24-channel
+  video VAE** (or optional fast decoder such as StreamRender-H3).
+- An optional H3 latent upscaler in `latent_upscale_models` compatible with
+  ComfyUI's native `MiniMaxH3LatentUpscaleWithModel`.
+- Optional refiner or few-step LoRAs/adapters in `loras` (e.g., NVIDIA
+  Open-H3-Regenerate-2K, `pi-H3` DWD, H3 Turbo LoRAs, or custom user LoRAs).
+- Optional external colorization prepasses (such as ColorMNet) via an injected
+  adapter when not relying purely on native H3 reference conditioning.
 
-These are prerequisites, not claims that arbitrary releases are compatible.
-The runtime must supply model loading, reference conditioning, sampling, VAE
-packing/temporal mapping, and device placement. No weights are downloaded
-automatically. ColorMNet weights alone cannot instantiate an unknown runtime.
+No weights are downloaded automatically, and model compatibility is validated
+at runtime boundaries.
 
 ## Implemented architecture
 
 - `core/vram_profiler.py`: AOT estimates from fp16 24-channel latents and
-  workspace allowances. Temporal candidates are `18, 35, 52, 69, 86, 103, 120,
-  137` (`17k+1`) and spatial tiles are 512–1536 pixels in 32-pixel increments.
-  Automatic mode treats requested values as ceilings; manual mode preserves
-  snapped selections, even if estimated over budget. Estimates are not OOM
-  guarantees.
+  workspace allowances. Temporal candidates match ComfyUI's `17k+5` H3 grid
+  (`5, 22, 39, 56, 73, 90, 107, 124, 141`) with `video_latent_t(n) = 2 if n <= 5
+  else ((n - 5) // 17) * 5 + 2`, and spatial tiles are 512–1536 pixels in
+  32-pixel increments. Automatic mode treats requested values as ceilings;
+  manual mode preserves snapped selections, even if estimated over budget.
+  Estimates are not OOM guarantees.
 - `core/continuation.py`: gap-free chunk windows, raised-cosine latent blending,
   zero-noise frame-0 mask and decode-halo hooks, and atomic `.safetensors`
   caching. Explicit cache paths persist for resume; default caches are temporary.
@@ -116,13 +123,22 @@ fallback with actual pose analysis.
 
 ## Development
 
-With Python 3.10+ and CPU PyTorch installed:
+Use a repository-local virtual environment. Supported interpreters are Python
+3.10–3.13 (Python 3.13 matches current ComfyUI releases); a system or ComfyUI
+environment must not be modified for these checks.
 
 ```sh
-python -m pip install -e ".[dev]"
+uv venv --python 3.13 .venv
+. .venv/bin/activate
+uv pip install -e ".[dev]" --extra-index-url https://download.pytorch.org/whl/cpu torch
 ruff check .
 pytest
 ```
 
-CI tests Python 3.10 and 3.11 without CUDA, ComfyUI, weights, or a server.
-The tests are kept in Git but omitted from Registry archives by `.comfyignore`.
+Deactivate the environment with `deactivate`. The `.venv/` directory is ignored
+by Git and can be recreated at any time. On Windows, create and activate it
+with `uv venv --python 3.13 .venv` and `.venv\Scripts\Activate.ps1`.
+
+CI creates `.venv` under Python 3.10, 3.12, and 3.13 and tests without CUDA,
+ComfyUI, weights, or a server. The tests are kept in Git but omitted from
+Registry archives by `.comfyignore`.

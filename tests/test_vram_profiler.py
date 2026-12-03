@@ -9,10 +9,10 @@ from core import vram_profiler as vp
 def test_manual_snaps_but_does_not_fit():
     plan = vp.solve_execution_plan(
         1920, 1080, 200, auto_profile_vram=False,
-        temporal_chunk_frames=70, tile_size=1055, tile_overlap=143,
+        temporal_chunk_frames=75, tile_size=1055, tile_overlap=143,
         available_vram_gb=1,
     )
-    assert (plan.chunk_frames, plan.tile_size, plan.tile_overlap) == (69, 1024, 128)
+    assert (plan.chunk_frames, plan.tile_size, plan.tile_overlap) == (73, 1024, 128)
     assert not plan.fits_vram
     assert plan.memory_source == "provided"
     assert plan.estimated_peak_gb == (
@@ -20,13 +20,14 @@ def test_manual_snaps_but_does_not_fit():
     ) / vp.GIB
 
 
-def test_latent_estimate_uses_causal_temporal_and_spatial_ceil():
+def test_latent_estimate_uses_h3_17k_plus_5_temporal_and_spatial_ceil():
+    assert [vp.video_latent_t(n) for n in (5, 22, 73, 141)] == [2, 7, 22, 42]
     plan = vp.solve_execution_plan(
-        513, 333, 1, auto_profile_vram=False, temporal_chunk_frames=18,
+        513, 333, 1, auto_profile_vram=False, temporal_chunk_frames=22,
         available_vram_gb=24,
     )
-    assert plan.latent_bytes == 24 * 6 * 33 * 21 * 2
-    assert plan.chunk_frames == 18
+    assert plan.latent_bytes == 24 * 7 * 33 * 21 * 2
+    assert plan.chunk_frames == 22
 
 
 def test_low_and_high_vram_plans_scale():
@@ -34,7 +35,7 @@ def test_low_and_high_vram_plans_scale():
     high = vp.solve_execution_plan(1920, 1080, 300, available_vram_gb=24)
     assert low.fits_vram and high.fits_vram
     assert low.chunk_frames * low.tile_size**2 < high.chunk_frames * high.tile_size**2
-    assert high.chunk_frames == 69 and high.tile_size == 1024
+    assert high.chunk_frames == 73 and high.tile_size == 1024
     assert low.chunk_frames in vp.H3_CHUNK_FRAMES
     assert low.tile_size % 32 == 0
 
@@ -48,8 +49,8 @@ def test_insufficient_memory():
     "kwargs",
     [
         {"width": 0}, {"height": -1}, {"total_frames": 0}, {"width": 1.5},
-        {"temporal_chunk_frames": 17}, {"tile_size": 511}, {"tile_size": 1537},
-        {"tile_overlap": -1}, {"tile_overlap": 1024}, {"overlap_frames": 69},
+        {"temporal_chunk_frames": 4}, {"tile_size": 511}, {"tile_size": 1537},
+        {"tile_overlap": -1}, {"tile_overlap": 1024}, {"overlap_frames": 73},
         {"overlap_frames": -1}, {"overlap_frames": True},
         {"available_vram_gb": 0}, {"available_vram_gb": float("nan")},
         {"vram_headroom_gb": -1}, {"vram_headroom_gb": float("inf")},
