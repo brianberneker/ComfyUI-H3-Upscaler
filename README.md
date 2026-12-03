@@ -12,22 +12,34 @@ Reference-guided MiniMax H3 video and image restoration scaffold. See
 ## Unified master workflow
 
 Drag and drop [`workflows/H3_RefUpscale_Master.json`](workflows/H3_RefUpscale_Master.json)
-directly onto the ComfyUI canvas:
+directly onto the ComfyUI canvas. Every model loader node includes verified
+`properties.models` metadata so ComfyUI's **Missing Models** dialog offers
+one-click auto-download out of the box:
 
-1. **Models & Prompt:** Verify the `UNETLoader`, `VAELoader`, `CLIPLoader`
-   (`minimax`), and `latent_upscaler` dropdowns match your local `models/`
-   folder layout.
-2. **Source & References:** Select a video in `LoadVideo` (audio and FPS pass
-   through automatically via `GetVideoComponents` → `CreateVideo`), and
-   optionally select likeness/color reference images and unbypass (`Ctrl+B`)
-   them.
-3. **Run:** Default `denoise = 0.0` runs a fast 3D-conv latent-upscale test.
-   Raise `denoise` (e.g. `0.25–0.5`, `steps = 4`) to run full H3 DiT refinement.
+1. **Models & Prompt:** All required H3 models (`Ref2VA`, `Open-H3 2K` refiner
+   LoRA, `Qwen3-VL` text encoder, 3D-conv latent upscaler, and 24-ch Video/Audio
+   VAEs) auto-detect or prompt to download; adjust any dropdown if your local
+   subfolders differ.
+2. **Source & References:** Select a video in `LoadVideo` (optionally trim with
+   `Video Slice` for fast tests), set output resolution in `ResolutionSelector`,
+   and connect your likeness (`<Picture 1>`) and optional color/lighting
+   (`<Picture 2>`, `Ctrl+B` to enable) references.
+3. **Decode VAE Choice (Speed vs. Detail):** All VAEs below were benchmarked on
+   the identical cached `1440 × 1088` (22-frame) H3 refined latent. The
+   differences are subtle — `stock_int8` maximizes fine micro-detail, while
+   `sol_int8` runs **2.2× faster** with a slightly smoother look that some users
+   may prefer:
 
-The current implementation exposes `H3RefUpscaler` and the deterministic
-`H3RefPoseRouter` via ComfyUI's V3 `comfy_entrypoint` API. The SPEC also
-describes the planned modular `H3LikenessGuide`, `H3Colorizer`,
-`H3DynamicRangeRelight`, and `H3ContinuationProfiler` subnode split.
+| Decode VAE | Size | Decode Time | Face Sharpness (Laplacian Var) | PSNR vs `fp16` | SSIM vs `fp16` | Role |
+| --- | --- | --- | --- | --- | --- | --- |
+| **`minimax_h3_video_vae_int8_convrot`** *(default)* | 2.7 GB | 10.5s | **28.15** | **54.42 dB** | **0.9979** | **Best quality** (matches `fp16`, 22% faster, 45% less VRAM) |
+| **`minimax_h3_sol_vae_int8_convrot`** | 2.0 GB | **6.1s** | 20.91 | 42.79 dB | 0.9848 | **2.2× faster** (decode-only; slightly smoother look) |
+| `minimax_h3_video_vae_fp16` | 4.9 GB | 13.5s | 27.70 | ref | 1.0000 | Stock baseline |
+| `minimax_h3_mt_video_vae_int8_convrot` | 2.7 GB | 10.5s | 20.02 | 41.18 dB | 0.9798 | Softer single-pass; multi-round encode/decode loops |
+
+The current implementation exposes `H3VRAMPlanner`, `H3ExposureAndLumaRestore`,
+`H3RefPoseRouter`, and `H3RefUpscaler` via ComfyUI's V3 `comfy_entrypoint` API
+(with V1 headless fallback).
 
 ## Installation and model prerequisites
 
