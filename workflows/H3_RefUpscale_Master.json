@@ -12,8 +12,8 @@
         20
       ],
       "size": [
-        480,
-        230
+        540,
+        360
       ],
       "flags": {},
       "order": 0,
@@ -23,7 +23,7 @@
       "title": "H3 Reference Upscaler \u2014 Full Master Workflow",
       "properties": {},
       "widgets_values": [
-        "## ComfyUI-Native Reference-Guided H3 Restoration\nUses ComfyUI's built-in MiniMax H3 nodes + specialized VRAM planning, pose routing, and detail-preserving exposure/luma restoration.\n\n### Best Practices\n1. **Reference Prompting:** Always tell H3 *what* to take from `<Picture 1>` (facial identity, eyes, hair, skin texture) and *what* to preserve from the source video (wardrobe, props, pose, lighting) so reference clothing does not bleed in.\n2. **Colorization (Optional):** Enable `<Picture 2>` (`Ctrl+B`), mention `<Picture 2>` for color/lighting in the prompt, and set `H3ExposureAndLumaRestore` `color_mode` to `use_restored_color`. Leave `preserve_source_color` or `monochrome_bw` for detail-only upscaling.\n3. **Denoise & Trim:** `denoise = 0.45\u20130.55` balances crisp 4K detail with wardrobe/motion fidelity. Use **Trim Video Range** (`duration > 0`) for fast test slices, or `0.0` for the full clip."
+        "## H3 Reference Upscaler \u2014 Master Guide\nNative ComfyUI MiniMax H3 workflow + VRAM planner, pose router, and halo-free exposure/luma restore.\n\n### Controls\n- **Trim (`Video Slice`):** Set `duration` (sec) for fast tests, or `0.0` for full clip.\n- **Resolution:** Set `ResolutionSelector` (`1024\u20131440px` long edge recommended for H3; use Stage-2 VSR like Kandinsky 6.0 VSR 2.0 for 4K).\n- **Prompting:** Name `<Picture 1>` for *facial identity/hair/skin only* and instruct preserving original wardrobe/props/lighting. Unbypass `<Picture 2>` (`Ctrl+B`) + set `color_mode = use_restored_color` for colorization.\n- **Denoise:** `0.40\u20130.50` keeps fine detail without hallucinating background bokeh.\n\n### Decode VAE Benchmarks (22f @ 1440\u00d71088, same latent)\n| VAE | Size | Decode | Sharpness | PSNR vs fp16 | Best For |\n|---|---|---|---|---|---|\n| **`minimax_h3_video_vae_int8_convrot`** *(default)* | 2.7 GB | 10.5s | **28.15** | **54.4 dB** | **Best quality** (matches fp16, 22% faster, 45% less VRAM) |\n| **`minimax_h3_sol_vae_int8_convrot`** ([download](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_sol_vae_int8_convrot.safetensors)) | 2.0 GB | **6.1s** | 20.91 | 42.8 dB | **2.2\u00d7 faster** drafts/previews (decode-only) |\n| `minimax_h3_video_vae_fp16` | 4.9 GB | 13.5s | 27.70 | ref | Reference baseline |\n| `minimax_h3_mt_video_vae_int8_convrot` | 2.7 GB | 10.5s | 20.02 | 41.2 dB | Softer single-pass; multi-round encode/decode loops |"
       ]
     },
     {
@@ -52,7 +52,14 @@
       ],
       "title": "H3 Ref2VA Base Model (or swap to FL2VA)",
       "properties": {
-        "Node name for S&R": "UNETLoader"
+        "Node name for S&R": "UNETLoader",
+        "models": [
+          {
+            "name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+            "directory": "diffusion_models"
+          }
+        ]
       },
       "widgets_values": [
         "H3/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
@@ -91,7 +98,14 @@
       ],
       "title": "H3 2K Refiner LoRA (Open-H3 \u2014 Ctrl+B to bypass)",
       "properties": {
-        "Node name for S&R": "LoraLoaderModelOnly"
+        "Node name for S&R": "LoraLoaderModelOnly",
+        "models": [
+          {
+            "name": "open_h3_regenerate_2k_lora.safetensors",
+            "url": "https://huggingface.co/Efficient-Large-Model/Open-H3-Regenerate-2K/resolve/main/lora/open_h3_regenerate_2k_lora.safetensors",
+            "directory": "loras"
+          }
+        ]
       },
       "widgets_values": [
         "H3/open_h3_regenerate_2k_lora.safetensors",
@@ -227,12 +241,19 @@
           ]
         }
       ],
-      "title": "H3 24-Channel Video VAE (Encode)",
+      "title": "H3 24-Channel Video VAE (Encode \u2014 int8_convrot)",
       "properties": {
-        "Node name for S&R": "VAELoader"
+        "Node name for S&R": "VAELoader",
+        "models": [
+          {
+            "name": "minimax_h3_video_vae_int8_convrot.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+            "directory": "vae"
+          }
+        ]
       },
       "widgets_values": [
-        "H3/minimax_h3_video_vae_fp16.safetensors"
+        "H3/minimax_h3_video_vae_int8_convrot.safetensors"
       ]
     },
     {
@@ -261,7 +282,14 @@
       ],
       "title": "H3 Text Encoder (Qwen3-VL)",
       "properties": {
-        "Node name for S&R": "CLIPLoader"
+        "Node name for S&R": "CLIPLoader",
+        "models": [
+          {
+            "name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+            "directory": "text_encoders"
+          }
+        ]
       },
       "widgets_values": [
         "qwen/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
@@ -295,10 +323,17 @@
       ],
       "title": "H3 3D-Conv Latent Upscaler",
       "properties": {
-        "Node name for S&R": "LatentUpscaleModelLoader"
+        "Node name for S&R": "LatentUpscaleModelLoader",
+        "models": [
+          {
+            "name": "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+            "url": "https://huggingface.co/1038lab/Open-H3-Regenerate-2K/resolve/main/latent_upscale_models/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+            "directory": "latent_upscale_models"
+          }
+        ]
       },
       "widgets_values": [
-        "minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors"
+        "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors"
       ]
     },
     {
@@ -1163,7 +1198,14 @@
       ],
       "title": "H3 Audio VAE (for joint AV latent)",
       "properties": {
-        "Node name for S&R": "VAELoader"
+        "Node name for S&R": "VAELoader",
+        "models": [
+          {
+            "name": "minimax_h3_audio_vae_fp32.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors",
+            "directory": "vae"
+          }
+        ]
       },
       "widgets_values": [
         "H3/minimax_h3_audio_vae_fp32.safetensors"
@@ -1395,12 +1437,19 @@
           ]
         }
       ],
-      "title": "H3 Decode VAE (fp16 for max detail; swap to fast_h3_vae_noncausal_24l for speed)",
+      "title": "H3 Decode VAE (int8_convrot = max detail; sol_vae_int8 = 2.2x fast preview)",
       "properties": {
-        "Node name for S&R": "VAELoader"
+        "Node name for S&R": "VAELoader",
+        "models": [
+          {
+            "name": "minimax_h3_video_vae_int8_convrot.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+            "directory": "vae"
+          }
+        ]
       },
       "widgets_values": [
-        "H3/minimax_h3_video_vae_fp16.safetensors"
+        "H3/minimax_h3_video_vae_int8_convrot.safetensors"
       ]
     },
     {
