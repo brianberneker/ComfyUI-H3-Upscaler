@@ -44,7 +44,7 @@
       "steps": 20,
       "auto_profile_vram": true,
       "vram_headroom_gb": 2.0,
-      "temporal_chunk_frames": 16,
+      "temporal_chunk_frames": 18,
       "overlap_frames": 1,
       "tile_size": 512,
       "tile_overlap": 128

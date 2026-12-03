@@ -248,7 +248,7 @@ class H3RefUpscaler:
         temporal_weights = torch.zeros(len(source))
         previous: dict[int, torch.Tensor] = {}
         cache_key = getattr(adapter, "cache_key", "")
-        digest = hashlib.sha256()
+        digest = hashlib.sha256(json.dumps(("source", tuple(source.shape))).encode())
         for frame in source:
             digest.update(frame.contiguous().numpy().tobytes())
         digest.update(json.dumps({
@@ -260,7 +260,10 @@ class H3RefUpscaler:
                 extra_lora, extra_lora_strength], "scale": scale_factor,
             "prepass": use_colormnet_prepass, "luma_lock": luma_lock_strength,
         }, sort_keys=True, default=str).encode())
-        for refs in (likeness_refs, color_refs, lighting_refs):
+        for role, refs in (
+            ("likeness", likeness_refs), ("color", color_refs), ("lighting", lighting_refs),
+        ):
+            digest.update(json.dumps((role, None if refs is None else tuple(refs.shape))).encode())
             if refs is not None:
                 digest.update(validate_images(refs, "references").contiguous().numpy().tobytes())
         directory = Path(disk_cache_dir).expanduser() / digest.hexdigest() if disk_cache_dir else None
@@ -274,27 +277,32 @@ class H3RefUpscaler:
                 spatial_weights = torch.zeros((height, width))
                 for tile_index, tile in enumerate(tiles):
                     th, tw = tile.y1 - tile.y0, tile.x1 - tile.x0
-                    sy0, sx0 = int(tile.y0 / scale_factor), int(tile.x0 / scale_factor)
-                    sy1 = min(source.shape[1], math.ceil(tile.y1 / scale_factor))
-                    sx1 = min(source.shape[2], math.ceil(tile.x1 / scale_factor))
+                    yscale, xscale = height / source.shape[1], width / source.shape[2]
+                    sy0, sx0 = int(tile.y0 / yscale), int(tile.x0 / xscale)
+                    sy1 = min(source.shape[1], math.ceil(tile.y1 / yscale))
+                    sx1 = min(source.shape[2], math.ceil(tile.x1 / xscale))
                     cropped = frames[:, sy0:sy1, sx0:sx1]
+                    ch, cw = cropped.shape[1:3]
+                    ph, pw = (ch, cw) if preview else (
+                        math.ceil(ch / 16) * 16, math.ceil(cw / 16) * 16,
+                    )
+                    dh, dw = max(1, round(ph * yscale)), max(1, round(pw * xscale))
+                    if not preview:
+                        dh, dw = math.ceil(dh / 32) * 32, math.ceil(dw / 32) * 32
                     index = window.index * len(tiles) + tile_index
                     if cache_key and cache.contains(index):
                         latents = cache.read(index)
                     else:
                         model_frames = cropped
-                        dh, dw = th, tw
                         if not preview:
                             pad = plan.chunk_frames - len(model_frames)
                             model_frames = torch.cat((
                                 model_frames, model_frames[-1:].expand(pad, -1, -1, -1),
                             ))
-                            ch, cw = model_frames.shape[1:3]
                             model_frames = F.pad(
                                 model_frames.permute(0, 3, 1, 2),
-                                (0, -cw % 16, 0, -ch % 16), mode="replicate",
+                                (0, pw - cw, 0, ph - ch), mode="replicate",
                             ).permute(0, 2, 3, 1)
-                            dh, dw = math.ceil(th / 32) * 32, math.ceil(tw / 32) * 32
                         latents = adapter.encode(model_frames, vae)
                         if latents.ndim != 5 or (not preview and latents.shape[1] != 24):
                             raise ValueError("H3 adapters must encode [B, 24, T_v, H/16, W/16]")
@@ -324,13 +332,20 @@ class H3RefUpscaler:
                         (sy0, sx0, sy1, sx1),
                     )
                     decode_frames = len(frames) if preview else plan.chunk_frames
-                    dh = th if preview else math.ceil(th / 32) * 32
-                    dw = tw if preview else math.ceil(tw / 32) * 32
                     decoded = adapter.decode(latents, vae, decode_frames, dh, dw, boundary)
-                    decoded = decoded[:len(frames), :th, :tw]
                     decoded = validate_images(decoded, "decoded tile")
-                    if tuple(decoded.shape) != (len(frames), th, tw, 3):
+                    if tuple(decoded.shape) != (decode_frames, dh, dw, 3):
                         raise ValueError("Adapter decoded tile has incorrect frame or spatial dimensions")
+                    # Sample the original output grid, removing scaled source padding
+                    # without stretching cropped edge tiles or fractional-scale origins.
+                    yy = ((torch.arange(tile.y0, tile.y1) + 0.5) / yscale - sy0) / ph * 2 - 1
+                    xx = ((torch.arange(tile.x0, tile.x1) + 0.5) / xscale - sx0) / pw * 2 - 1
+                    gy, gx = torch.meshgrid(yy, xx, indexing="ij")
+                    grid = torch.stack((gx, gy), dim=-1)[None].expand(len(frames), -1, -1, -1)
+                    decoded = F.grid_sample(
+                        decoded[:len(frames)].permute(0, 3, 1, 2), grid,
+                        mode="bilinear", padding_mode="border", align_corners=False,
+                    ).permute(0, 2, 3, 1)
                     mask = tiling.create_tile_blend_mask(
                         th, tw, plan.tile_overlap, edges={
                             "left": tile.x0 == 0, "right": tile.x1 == width,

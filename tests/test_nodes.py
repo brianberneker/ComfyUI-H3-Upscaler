@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+import torch.nn.functional as F
 
 from nodes.h3_pose_router import H3RefPoseRouter
 from nodes.h3_ref_upscaler import H3RefUpscaler, PreviewAdapter
@@ -91,6 +92,23 @@ def test_preview_cache_resume_and_input_invalidation(tmp_path, monkeypatch):
     assert not torch.allclose(second, third)
 
 
+def test_cache_separates_equal_bytes_with_different_shapes(tmp_path):
+    node = H3RefUpscaler()
+    options = dict(
+        disk_cache_dir=str(tmp_path), auto_profile_vram=False,
+        temporal_chunk_frames=18, tile_size=512,
+    )
+    a = node.upscale(
+        object(), object(), source_images=torch.full((1, 16, 32, 3), 0.4), **options,
+    )[0]
+    b = node.upscale(
+        object(), object(), source_images=torch.full((1, 32, 16, 3), 0.4), **options,
+    )[0]
+    assert a.shape == (1, 32, 64, 3)
+    assert b.shape == (1, 64, 32, 3)
+    assert len(list(tmp_path.iterdir())) == 2
+
+
 def test_adapter_boundary_and_controls(tmp_path):
     class RecordingAdapter(PreviewAdapter):
         cache_key = "test-adapter"
@@ -151,6 +169,43 @@ def test_tiled_preview_has_no_dark_borders_or_seams():
         scale_factor=1., auto_profile_vram=False, tile_size=512,
     )
     torch.testing.assert_close(images, torch.full_like(images, 0.4))
+
+
+@pytest.mark.parametrize("scale", [1., 1.5, 2., 4.])
+def test_padded_h3_adapter_preserves_image_geometry(scale):
+    class GeometryAdapter:
+        cache_key = ""
+
+        def encode(self, frames, vae):
+            return frames.permute(3, 0, 1, 2)[None].repeat(1, 8, 1, 1, 1)
+
+        def upscale(self, latents, checkpoint, height, width):
+            images = latents[0].permute(1, 0, 2, 3)
+            return F.interpolate(
+                images, (height, width), mode="bilinear", align_corners=False,
+            ).permute(1, 0, 2, 3)[None]
+
+        def refine(self, latents, model, controls, boundary):
+            return latents
+
+        def latent_overlap_steps(self, frames):
+            return frames
+
+        def decode(self, latents, vae, frames, height, width, boundary):
+            return latents[0, :3].permute(1, 2, 3, 0)
+
+    source = torch.linspace(0.2, 0.8, 17)[:, None, None].expand(17, 25, 3)[None]
+    images, _, _ = H3RefUpscaler().upscale(
+        SimpleNamespace(h3_refupscale_adapter=GeometryAdapter()), object(),
+        source_images=source, scale_factor=scale, auto_profile_vram=False,
+        temporal_chunk_frames=18, luma_lock_strength=0.,
+    )
+    expected = F.interpolate(
+        source.permute(0, 3, 1, 2), size=(round(17 * scale), round(25 * scale)),
+        mode="bilinear", align_corners=False,
+    ).permute(0, 2, 3, 1)
+    # Fractional-scale output may require a second interpolation to a valid grid.
+    torch.testing.assert_close(images, expected, atol=0.005, rtol=0.)
 
 
 def test_router_deterministic_and_chunk_aligned():

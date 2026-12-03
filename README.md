@@ -136,7 +136,9 @@ The protocol and `BoundaryContext` are in `nodes/h3_ref_upscaler.py`:
 
 The orchestrator repeats the last frame to the planned valid temporal length,
 replicate-pads encode inputs to stride 16, and rounds decode tile dimensions
-to 32. It crops padding after decoding, blends latent overlap per tile, then
+to 32 based on the padded source extent at the requested scale. It samples
+decoded tiles on the original output grid to remove scaled padding without
+stretching edge content, blends latent overlap per tile, then
 spatially normalizes predictions and crossfades decoded chunk overlap.
 Boundary images/halos are unpadded source-resolution tile crops;
 `source_bounds` is `(y0,x0,y1,x1)` in original-image coordinates. The adapter
